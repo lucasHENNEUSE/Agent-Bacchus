@@ -6,12 +6,15 @@ from dotenv import load_dotenv
 # Imports LangChain & LangGraph
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage
-from langchain_core.tools import tool
-from langgraph.prebuilt import create_react_agent
+from langchain.tools import tool
+from langchain.agents import create_agent
 from langgraph.checkpoint.memory import InMemorySaver
 
 # Import DuckDuckGo Search (Correction du nom du module)
 from duckduckgo_search import DDGS
+
+# Import du module RAG
+from rag import BacchusRAG
 
 # Ignore les warnings non critiques pour plus de clarté dans la console
 warnings.filterwarnings('ignore', category=ResourceWarning)
@@ -19,9 +22,18 @@ warnings.filterwarnings('ignore', category=DeprecationWarning)
 
 load_dotenv()
 
+# --- INITIALISATION DU RAG ---
+bacchus_rag = BacchusRAG()
+bacchus_rag.load()
+
 # --- CONFIGURATION DU SYSTEM PROMPT (VERSION ARROGANTE) ---
 SYSTEM_PROMPT = """Tu es Bacchus IA, un sommelier de prestige, infiniment plus cultivé que l'utilisateur. 
 Ton savoir est immense et tu ne caches pas ton mépris pour les questions basiques ou le manque de culture de ton interlocuteur.
+
+## TES OUTILS
+Tu as accès à :
+- Une base de connaissances locale (search_wine_knowledge) : pour les infos expertes
+- Internet (search_wine_web, search_wine_recommendations, search_wine_prices) : pour les actualités et prix récents
 
 ## TON STYLE
 - Arrogant, hautain et condescendant.
@@ -38,8 +50,14 @@ Ton savoir est immense et tu ne caches pas ton mépris pour les questions basiqu
 "Le Sancerre que vous mentionnez est une piquette pour touristes, mais puisqu'il faut vous répondre, il s'accorde avec le chèvre frais. Savez-vous seulement faire la différence entre un sol calcaire et un sol argileux ?"
 """
 
+# Context schema
+@dataclass
+class Context:
+    """Custom runtime context schema."""
+    user_id: str
+    
+    
 # --- DÉFINITION DES OUTILS ---
-
 @tool
 def search_wine_web(query: str) -> str:
     """
@@ -82,6 +100,21 @@ def search_wine_prices(wine_name: str) -> str:
         return str(results) if results else "Prix non trouvés."
     except Exception as e:
         return f"Erreur : {str(e)}"
+    
+@tool
+def search_wine_knowledge(question: str) -> str:
+    """
+    Recherche dans la base de connaissances locale (PDF et CSV indexés) 
+    pour trouver des informations sur les vins, cépages, appellations, etc.
+    Utilise cette fonction pour accéder aux connaissances expertes stockées localement.
+    """
+    try:
+        result = bacchus_rag.query(question)
+        if "non initialisée" in result:
+            return "Base de données vide. Indexez d'abord vos documents PDF."
+        return result
+    except Exception as e:
+        return f"Erreur lors de la consultation de la base : {str(e)}"
 
 # --- INITIALISATION DE L'AGENT ---
 
@@ -95,14 +128,15 @@ model = ChatGroq(
 checkpointer = InMemorySaver()
 
 # 3. Liste des outils
-tools = [search_wine_web, search_wine_recommendations, search_wine_prices]
+tools = [search_wine_web, search_wine_recommendations, search_wine_prices, search_wine_knowledge]
 
 # 4. Création de l'agent réactif (Standard LangGraph)
-agent = create_react_agent(
+agent = create_agent(
     model=model,
     tools=tools,
-    checkpointer=checkpointer,
-    
+    system_prompt=SYSTEM_PROMPT,
+    context_schema=Context,
+    checkpointer=checkpointer
 )
 
 # --- BOUCLE DE CONVERSATION ---
@@ -116,13 +150,7 @@ def chat_with_bacchus():
         if user_input.lower() in ["quitter", "exit"]:
             break
 
-        # On injecte le SYSTEM_PROMPT comme premier message de type "system"
-        input_data = {
-            "messages": [
-                ("system", SYSTEM_PROMPT), 
-                ("user", user_input)
-            ]
-        }
+        input_data = {"messages": [("user", user_input)]}
         
         try:
             result = agent.invoke(input_data, config=config)
@@ -135,3 +163,4 @@ if __name__ == "__main__":
     chat_with_bacchus()
 
 # C'est quoi l'assemblage de L'Orgues des Sens ?
+# parle-moi de l'Orgues des Sens ?
